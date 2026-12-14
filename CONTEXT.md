@@ -16,3 +16,7 @@
 - Создан публичный GitHub-репозиторий `https://github.com/AsianMoscow/ebike2`.
 - Ветка `master` опубликована и настроена на отслеживание `origin/master`.
 - Проверена возможность сборки `front`: команда `pio` и модуль Python `platformio` в текущей среде не установлены.
+- Найден PlatformIO из установки VSCode: `C:\Users\ASUS\.platformio\penv\Scripts\pio.exe`.
+- Выполнена сборка `front` командой PlatformIO; результат успешный (`SUCCESS`), прошивка собрана для Wemos D1, build `49`.
+- При сборке обновлён `front/version_state.json` с build `48` до `49`.
+- При сборке выдано предупреждение TFT_eSPI о не заданном `TOUCH_CS`; сенсорные функции не используются.
