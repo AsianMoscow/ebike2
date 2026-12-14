@@ -13,3 +13,5 @@
 - Все файлы проекта добавлены в корневой репозиторий.
 - Выполнен первый коммит: `e3d0e92 Initial commit: ebike2 PlatformIO project`.
 - Проверена авторизация GitHub CLI: активен аккаунт `AsianMoscow`; удалённый репозиторий пока не настроен.
+- Создан публичный GitHub-репозиторий `https://github.com/AsianMoscow/ebike2`.
+- Ветка `master` опубликована и настроена на отслеживание `origin/master`.
