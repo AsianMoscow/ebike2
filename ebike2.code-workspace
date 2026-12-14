@@ -1,0 +1,9 @@
+{
+  "folders": [
+    { "name": "rear  (Nano)", "path": "rear" },
+    { "name": "front (Wemos + дисплей)", "path": "front" }
+  ],
+  "settings": {
+    "git.openRepositoryInParentFolders": "always"
+  }
+}

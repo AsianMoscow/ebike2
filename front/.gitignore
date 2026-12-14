@@ -1,0 +1,6 @@
+# Сборка PlatformIO
+.pio/
+# Настройки VS Code — у каждого свои
+.vscode/
+# Генерируется при каждой сборке скриптом tools/version.py
+include/build_info.h

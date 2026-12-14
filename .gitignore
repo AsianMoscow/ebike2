@@ -1,0 +1,8 @@
+# PlatformIO build output
+**/.pio/
+
+# Local VS Code settings
+**/.vscode/
+
+# Generated build metadata
+**/include/build_info.h
