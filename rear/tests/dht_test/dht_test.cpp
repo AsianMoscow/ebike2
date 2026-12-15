@@ -1,4 +1,4 @@
-// Тест датчика DHT11 на задней Nano.
+// Тест датчика DHT22 на задней Nano.
 //
 // Как запустить:
 //   1. Снять разъём X1 (Nano не подключена к VESC).
@@ -16,7 +16,7 @@
 #define PIN_DHT 4
 #endif
 #ifndef DHT_MODEL
-#define DHT_MODEL DHT11
+#define DHT_MODEL DHT22
 #endif
 
 DHT dht(PIN_DHT, DHT_MODEL);
@@ -27,7 +27,7 @@ void setup() {
   Serial.println();
   Serial.print(F("DHT test: pin D"));
   Serial.println(PIN_DHT);
-  delay(2000);   // DHT11 после включения нужно ~1 с
+  delay(2000);   // пауза после включения датчика перед первым чтением
 }
 
 void loop() {
