@@ -8,11 +8,15 @@ Import("env")
 import datetime
 import json
 import os
+import re
 
 proj = env.subst("$PROJECT_DIR")
 
 with open(os.path.join(proj, "VERSION"), encoding="utf-8-sig") as f:
     version = f.read().strip()
+
+if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version):
+    raise ValueError("VERSION must be SemVer X.Y.Z, got: %r" % version)
 
 state_path = os.path.join(proj, "version_state.json")
 try:
