@@ -54,10 +54,10 @@
 #define LONG_PRESS_MS 2000
 #endif
 #ifndef LINK_WARN_MS
-#define LINK_WARN_MS 3000
+#define LINK_WARN_MS 30000    // 30 с без пакетов — жёлтый статус LINK?
 #endif
 #ifndef LINK_TIMEOUT_MS
-#define LINK_TIMEOUT_MS 10000
+#define LINK_TIMEOUT_MS 60000 // больше минуты без пакетов — красный NO LINK
 #endif
 #ifndef POWER_SCALE_W
 #define POWER_SCALE_W 2000
@@ -262,7 +262,7 @@ const char *CARD_LABEL[4] = {"ODO km", "TRIP km", "TIME", "AIR C"};
 const int ARC_START = 45, ARC_END = 315;     // углы шкалы (0° — низ, по часовой)
 const int STATUS_Y = 4, STATUS_H = 21;
 const int STATUS_X_MAIN = 4, STATUS_W_MAIN = 176;
-const int STATUS_X_DETAIL = 136, STATUS_W_DETAIL = 180;
+const int STATUS_X_DETAIL = 150, STATUS_W_DETAIL = 166;   // справа оставлено место под версию FW
 
 // Кэши динамических элементов
 int      lastSpeedEnd = -1;
@@ -579,6 +579,12 @@ void drawDetailStatic() {
   tft.setTextDatum(TL_DATUM);
   tft.setTextColor(C_ACCENT, C_BG);
   tft.drawString("TELEMETRY", 8, 6, 2);
+  // версия прошивки и номер сборки (из include/build_info.h)
+  char ver[24];
+  snprintf(ver, sizeof(ver), "v%s b%d", FW_VERSION, FW_BUILD);
+  tft.setTextDatum(TR_DATUM);
+  tft.setTextColor(C_ACCENT, C_BG);
+  tft.drawString(ver, 144, 11, 1);
   tft.fillRect(8, 26, 48, 2, C_ACCENT);
   tft.fillRect(56, 26, 48, 2, C_VIOLET);
   tft.fillRect(104, 26, 48, 2, C_MAGENTA);
