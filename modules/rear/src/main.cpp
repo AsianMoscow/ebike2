@@ -218,6 +218,7 @@ uint8_t  odoSlot = 0;
 uint32_t odoSavedM = 0;
 uint32_t sessCounts = 0;   // шагов тахометра с включения
 uint32_t tripStartCounts = 0;
+uint32_t tripStartMs = 0;  // момент старта отсчёта времени поездки
 int32_t  lastTacho = 0;
 bool     tachoInit = false;
 
@@ -241,6 +242,7 @@ static int16_t clamp16(float v) {
 
 uint32_t odoMeters()  { return odoBaseM + (uint32_t)(sessCounts * M_PER_TACHO); }
 uint32_t tripMeters() { return (uint32_t)((sessCounts - tripStartCounts) * M_PER_TACHO); }
+uint32_t tripSeconds() { return (uint32_t)((millis() - tripStartMs) / 1000UL); }
 
 // =====================================================================
 //  EEPROM: пробег
@@ -634,6 +636,7 @@ void sendTelemetry() {
   t.humidity = humidity;
   t.tripM    = tripMeters();
   t.odoM     = odoMeters();
+  t.tripSec  = tripSeconds();
 
   // Израсходованные А·ч: с полной зарядки, если она была замечена, иначе — с включения VESC.
   // Рекуперация вычитается.
@@ -662,7 +665,10 @@ void radioPoll() {
     lastCmdSeq = c.seq;
 
     switch (c.cmd) {
-      case CMD_RESET_TRIP: tripStartCounts = sessCounts; break;
+      case CMD_RESET_TRIP:
+        tripStartCounts = sessCounts;
+        tripStartMs = millis();
+        break;
       default: break;
     }
   }
@@ -675,6 +681,7 @@ void setup() {
 
   odoLoad();
   socLoad();
+  tripStartMs = millis();
 
   FastLED.addLeds<WS2811, PIN_STRIP, STRIP_ORDER>(leds, STRIP_LEDS);
   FastLED.setBrightness(255);

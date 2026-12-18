@@ -229,7 +229,7 @@ void drawField(const char *s, int x, int y, uint8_t font, uint8_t datum, uint16_
 //            обороты цифрами в центре, мощность цифрами под кругом
 //   внизу спидометра, в разрыве шкалы — строка состояния (READY / BRAKE / NO LINK ...)
 //   нижняя полоса (y 202..239), 4 колонки:
-//     x 0..75 ODO km | 76..151 TRIP km | 152..243 TIME (сколько включён) | 244..319 AIR °C (DHT22)
+//     x 0..75 ODO km | 76..151 TRIP km | 152..243 TIME (время поездки) | 244..319 AIR °C (DHT22)
 //
 //  Шкалы рисуются один раз. Меняются только: стрелка (короткий клин у края шкалы,
 //  стирается и рисуется заново только при сдвиге), цифры, дуга мощности, батарейка, лампа.
@@ -474,9 +474,12 @@ void drawMainValues() {
   else if (trip < 100)   snprintf(buf, sizeof(buf), "%.2f", trip);       // 99.99  (63 px)
   else                   snprintf(buf, sizeof(buf), "%.1f", trip);       // 123.4
   drawField(buf, 114, STRIP_Y + 10, 4, TC_DATUM, sc, 72);
-  uint32_t up = millis() / 1000;                       // сколько включён передний блок = велосипед
-  snprintf(buf, sizeof(buf), "%u:%02u:%02u", (unsigned)(up / 3600), (unsigned)(up / 60 % 60), (unsigned)(up % 60));
-  drawField(buf, 198, STRIP_Y + 10, 4, TC_DATUM, C_TEXT, 88);         // 1:23:45 (84 px)
+  if (!haveTel)          strcpy(buf, "-");
+  else {
+    uint32_t tripSec = tel.tripSec;                    // время поездки считает задний блок
+    snprintf(buf, sizeof(buf), "%u:%02u:%02u", (unsigned)(tripSec / 3600), (unsigned)(tripSec / 60 % 60), (unsigned)(tripSec % 60));
+  }
+  drawField(buf, 198, STRIP_Y + 10, 4, TC_DATUM, sc, 88);             // 1:23:45 (84 px)
   bool dhtOk = haveTel && (tel.flags & TF_DHT_OK);
   if (dhtOk) snprintf(buf, sizeof(buf), "%.1f", tel.tAir10 / 10.0f); else strcpy(buf, "-");
   drawField(buf, 282, STRIP_Y + 10, 4, TC_DATUM, dhtOk ? C_TEXT : C_DIM, 72);   // -12.3 (58 px)

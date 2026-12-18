@@ -1,5 +1,5 @@
 // Протокол радиообмена задний блок (Nano) <-> передний блок (Wemos)
-// ОДИН И ТОТ ЖЕ файл кладётся в include/ обоих проектов.
+// Единый общий заголовок для обоих модулей (shared/proto.h).
 //
 // Кадр: AA 55 | type | len | payload[len] | crc16_hi | crc16_lo
 // CRC16-XMODEM считается по type, len и payload.
@@ -8,7 +8,7 @@
 
 #define PROTO_SYNC1        0xAA
 #define PROTO_SYNC2        0x55
-#define PROTO_VERSION      4   // 4: запас хода (range10) и обороты колеса (wheelRpm)
+#define PROTO_VERSION      5   // 5: время поездки (tripSec); 4: запас хода и обороты колеса
 #define PROTO_MAX_PAYLOAD  48
 
 enum : uint8_t {
@@ -53,6 +53,7 @@ struct __attribute__((packed)) Telemetry {
   uint16_t ahUsed100;     // израсходовано А·ч ×100 (с полной зарядки, см. TF_AH_FULL)
   uint16_t range10;       // запас хода, км ×10 (0xFFFF — ещё не посчитан)
   int16_t  wheelRpm;      // обороты колеса, об/мин
+  uint32_t tripSec;       // время поездки с включения/сброса, с
 };
 
 struct __attribute__((packed)) Command {
