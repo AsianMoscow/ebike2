@@ -1,4 +1,4 @@
-# Скрипт PlatformIO, запускается перед каждой сборкой (extra_scripts = pre:tools/version.py).
+# Скрипт PlatformIO, запускается перед каждой сборкой (extra_scripts = pre:../../shared/version.py).
 # Берёт версию из файла VERSION, увеличивает счётчик сборок в version_state.json
 # и пишет include/build_info.h:
 #   FW_VERSION  "1.0.0"   — версия (меняется руками при релизе)
@@ -29,7 +29,7 @@ date = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
 inc = os.path.join(proj, "include")
 os.makedirs(inc, exist_ok=True)
 with open(os.path.join(inc, "build_info.h"), "w", encoding="utf-8") as f:
-    f.write("// Файл создаётся автоматически при сборке (tools/version.py). Не править руками.\n")
+    f.write("// Файл создаётся автоматически при сборке (shared/version.py). Не править руками.\n")
     f.write("#pragma once\n")
     f.write('#define FW_VERSION "%s"\n' % version)
     f.write("#define FW_BUILD %d\n" % state["build"])
