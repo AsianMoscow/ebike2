@@ -63,16 +63,23 @@
 #define SCREEN_ROTATION 1
 #endif
 
-// ------------------------- Цвета (RGB565)
-#define C_BG       TFT_BLACK
-#define C_TEXT     TFT_WHITE
-#define C_LABEL    0x8410      // серый для подписей
-#define C_FRAME    0x31A6      // тёмно-серый для рамок
-#define C_ACCENT   0x07FF      // бирюзовый
-#define C_GOOD     0x07E0      // зелёный
+// ------------------------- Цвета (RGB565): неоновая тёмная тема
+#define C_BG       0x0842      // почти чёрный с синим отливом
+#define C_PANEL    0x10A4      // подложка карточек
+#define C_PANEL_HI 0x18E7      // чуть более светлая подложка (бейджи, полосы)
+#define C_TEXT     0xFFFF      // основной текст
+#define C_LABEL    0x9D3A      // светлый лавандовый для подписей
+#define C_FRAME    0x2968      // приглушённая рамка карточек
+#define C_ACCENT   0x07FF      // неоновый cyan
+#define C_CYAN_DIM 0x0453      // тёмный cyan для внешнего «свечения»
+#define C_MAGENTA  0xF81F      // неоновая magenta
+#define C_MAG_DIM  0x8010      // тёмная magenta для «свечения»
+#define C_VIOLET   0xA81F      // фиолетовый акцент
+#define C_GOOD     0x2FEA      // неоновый зелёный
 #define C_WARN     0xFE60      // жёлто-оранжевый
-#define C_BAD      0xF800      // красный
-#define C_DIM      0x4208      // «погасшие» значения, когда нет связи
+#define C_ORANGE   0xFD20      // оранжевый (тяга)
+#define C_BAD      0xF810      // красный
+#define C_DIM      0x528A      // «погасшие» значения, когда нет связи
 
 // ------------------------- Периферия
 SoftwareSerial hc12(HC12_RX_PIN, HC12_TX_PIN);   // программный UART для радио
@@ -87,12 +94,6 @@ bool      linkOk = false;      // связь с задним блоком
 
 // Когда последний раз VESC резал мощность / упирался в лимит (для цвета плитки BAT A)
 uint32_t  lastCutoffMs = 0, lastLimitMs = 0;
-
-// Последнее нарисованное состояние значка батареи и полосы мощности
-int       lastBattFillW = -1;
-uint16_t  lastBattFillCol = 0;
-int       lastPbarW = 0;
-uint16_t  lastPbarCol = 0xFFFF;
 
 // Качество радиосвязи
 uint8_t   lastSeq = 0;
@@ -182,102 +183,94 @@ void showToast(const char *s, uint16_t ms) {
 //
 // Чтобы экран не мигал, поле перерисовывается, только если изменился текст или цвет.
 // Кэш хранит последнее нарисованное значение каждого поля (поле = его координаты x,y).
-struct FieldCache { int16_t x, y; uint16_t col; char txt[16]; };
+struct FieldCache { int16_t x, y; uint16_t fg, bg; char txt[16]; };
 const uint8_t FIELD_CACHE_SIZE = 32;
 FieldCache fieldCache[FIELD_CACHE_SIZE];
 uint8_t fieldCacheUsed = 0;
 
 void fieldCacheClear() { fieldCacheUsed = 0; }
 
-// true — значение не изменилось, рисовать не нужно
-bool fieldUnchanged(const char *s, int x, int y, uint16_t fg) {
+// true — значение, цвет и фон не изменились, рисовать не нужно
+bool fieldUnchanged(const char *s, int x, int y, uint16_t fg, uint16_t bg) {
   for (uint8_t i = 0; i < fieldCacheUsed; i++) {
     FieldCache &c = fieldCache[i];
     if (c.x != x || c.y != y) continue;
-    if (c.col == fg && strncmp(c.txt, s, sizeof(c.txt)) == 0) return true;
-    c.col = fg;
+    if (c.fg == fg && c.bg == bg && strncmp(c.txt, s, sizeof(c.txt)) == 0) return true;
+    c.fg = fg;
+    c.bg = bg;
     strncpy(c.txt, s, sizeof(c.txt) - 1);
     c.txt[sizeof(c.txt) - 1] = 0;
     return false;
   }
   if (fieldCacheUsed < FIELD_CACHE_SIZE) {
     FieldCache &c = fieldCache[fieldCacheUsed++];
-    c.x = x; c.y = y; c.col = fg;
+    c.x = x; c.y = y; c.fg = fg; c.bg = bg;
     strncpy(c.txt, s, sizeof(c.txt) - 1);
     c.txt[sizeof(c.txt) - 1] = 0;
   }
   return false;
 }
 
-void drawField(const char *s, int x, int y, uint8_t font, uint8_t datum, uint16_t fg, int padW) {
-  if (fieldUnchanged(s, x, y, fg)) return;
+// bg — фон карточки, он же затирает старое значение при перерисовке поля
+void drawField(const char *s, int x, int y, uint8_t font, uint8_t datum, uint16_t fg, int padW, uint16_t bg = C_BG) {
+  if (fieldUnchanged(s, x, y, fg, bg)) return;
   tft.setTextDatum(datum);
-  tft.setTextColor(fg, C_BG);
+  tft.setTextColor(fg, bg);
   tft.setTextPadding(padW);
   tft.drawString(s, x, y, font);
   tft.setTextPadding(0);
 }
 
 // =====================================================================================
-//  ГЛАВНЫЙ ЭКРАН — 320x240, горизонтально, в стиле приборки VESC Tool
+//  ГЛАВНЫЙ ЭКРАН — 320x240, неоновая тёмная тема
 //
-//   слева  — стрелочный спидометр 0..SPEED_SCALE_MAX км/ч, в центре скорость цифрами
-//   справа вверху — батарейка как в телефоне (% внутри), левее — «лампочка резерва»
-//                   (мигает красным, когда запас хода < LOW_RANGE_KM — считает задний блок)
-//   справа — тахометр: на одном круге обороты колеса (риски + клин-стрелка)
-//            и мощность (цветная дуга внутри: оранжевая — тяга, зелёная — рекуперация);
-//            обороты цифрами в центре, мощность цифрами под кругом
-//   внизу спидометра, в разрыве шкалы — строка состояния (READY / BRAKE / NO LINK ...)
-//   нижняя полоса (y 202..239), 4 колонки:
-//     x 0..75 ODO km | 76..151 TRIP km | 152..243 TIME (время поездки) | 244..319 AIR °C (DHT22)
+//  верхняя строка: бейдж статуса (READY / BRAKE / NO LINK / ошибка VESC)
+//                  и название EBIKE//OS
+//  слева  — карточка SPEED: неоновая дуга-прогресс 0..SPEED_SCALE_MAX, крупные цифры
+//  справа — две карточки: BATTERY (% + полоса заряда + лампа резерва)
+//                        и MOTOR (обороты, мощность, полоса тяги/рекуперации)
+//  снизу  — 4 карточки: ODO km | TRIP km | TIME | AIR C
 //
-//  Шкалы рисуются один раз. Меняются только: стрелка (короткий клин у края шкалы,
-//  стирается и рисуется заново только при сдвиге), цифры, дуга мощности, батарейка, лампа.
-//  Кольца по радиусу не пересекаются, поэтому ничего ничего не затирает:
-//
-//   спидометр, радиусы от центра (SG_R = 96, центр 115,97):
-//      94..96   тонкий внешний обод
-//      86..94   риски шкалы (через 5 км/ч, длинные через 10)
-//      66..84   клин-стрелка
-//      46..62   подписи шкалы 0, 10, 20 ...
-//       0..42   скорость цифрами, «km/h»
-//   угол шкалы: 0 км/ч — внизу слева (45°), максимум — внизу справа (315°),
-//   внизу разрыв 90°, в нём строка состояния
-//
-//   тахометр, радиусы от центра (TG_R = 50, центр 267,94):
-//      43..50   риски оборотов (через 50 об/мин, длинные через 100)
-//      33..42   клин-стрелка оборотов
-//      24..31   дуга мощности
-//       0..20   обороты цифрами и «rpm»
-//   под кругом (y 136..162) — мощность цифрами, «1234W»
-//
-//   верхний правый угол: лампа — круг r=9 с центром (237,16);
-//                        батарейка — корпус x 258..311, y 5..26, «плюсик» справа
+//  Статика рисуется один раз (drawMainStatic), значения — только при изменении
+//  (drawField + кэш полей). Дуга скорости, полоса батареи и полоса мощности
+//  перерисовываются отдельно и только при изменении.
 // =====================================================================================
 
 #ifndef SPEED_SCALE_MAX
 #define SPEED_SCALE_MAX 60          // максимум шкалы спидометра, км/ч (кратно 10)
 #endif
-
-const int SG_CX = 115, SG_CY = 97, SG_R = 96;               // спидометр
 #ifndef RPM_SCALE_MAX
 #define RPM_SCALE_MAX 600           // максимум шкалы тахометра, об/мин (кратно 100)
 #endif
-const int TG_CX = 267, TG_CY = 94, TG_R = 50;               // тахометр
-const int BAT_X = 258, BAT_Y = 5, BAT_W = 54, BAT_H = 22;   // батарейка
-const int LAMP_X = 237, LAMP_Y = 16, LAMP_R = 9;            // лампочка резерва
-const int STRIP_Y = 202;                                    // нижняя полоса ODO | TRIP | TIME
-const int ARC_START = 45, ARC_END = 315;                    // углы шкал (0° — низ, по часовой)
 
-float    lastNeedleA = -1;          // угол нарисованной стрелки (-1 — не нарисована)
-int      needleX[3], needleY[3];    // её вершины — чтобы стереть ровно её
-float    lastTachoA = -1;           // угол нарисованной стрелки тахометра
-int      tachoX[3], tachoY[3];
-int      lastBattPct = -2;          // нарисованная батарейка (−2 — не нарисована)
+const int HERO_X = 4, HERO_Y = 28, HERO_W = 188, HERO_H = 146;
+const int SG_CX = HERO_X + HERO_W / 2;       // центр дуги скорости
+const int SG_CY = 102, SG_R = 64;            // центр и радиус дуги скорости
+const int RIGHT_X = 196, RIGHT_W = 120;
+const int BATT_Y = 28, BATT_H = 68;
+const int MOTOR_Y = 102, MOTOR_H = 72;
+const int LAMP_X = RIGHT_X + RIGHT_W - 10, LAMP_Y = BATT_Y + 8, LAMP_R = 4;
+const int STRIP_Y = 180, STRIP_H = 56;
+const int CARD_X[4] = {3, 80, 155, 250};
+const int CARD_W[4] = {74, 72, 92, 66};
+const uint16_t CARD_COL[4] = {C_ACCENT, C_MAGENTA, C_VIOLET, C_ORANGE};
+const char *CARD_LABEL[4] = {"ODO km", "TRIP km", "TIME", "AIR C"};
+const int ARC_START = 45, ARC_END = 315;     // углы шкалы (0° — низ, по часовой)
+const int STATUS_Y = 4, STATUS_H = 21;
+const int STATUS_X_MAIN = 4, STATUS_W_MAIN = 176;
+const int STATUS_X_DETAIL = 136, STATUS_W_DETAIL = 180;
+
+// Кэши динамических элементов
+int      lastSpeedEnd = -1;
+uint16_t lastSpeedCol = 0;
+int      lastBattPct = -2;
 uint16_t lastBattCol = 0;
-int      lastPowerEnd = -1;         // нарисованная дуга мощности: конец (угол) и цвет
-uint16_t lastPowerCol = 0;
-int      lampState = -1;            // лампа: −1 — не нарисована, 0 — погашена, 1 — горит
+int      lastMotorVal = -99999;
+uint16_t lastMotorCol = 0;
+int      lampState = -1;
+char     lastStatusMsg[24] = "";
+uint16_t lastStatusCol = 0;
+int      lastStatusScreen = -1;
 
 // Точка на окружности. Угол как в TFT_eSPI::drawArc: 0° — низ, растёт по часовой.
 static void polar(int cx, int cy, float r, float aDeg, int &x, int &y) {
@@ -286,120 +279,144 @@ static void polar(int cx, int cy, float r, float aDeg, int &x, int &y) {
   y = cy + (int)lroundf(r * cosf(a));
 }
 
-static float rpmAngle(float rpm) {
-  if (rpm < 0) rpm = 0;
-  if (rpm > RPM_SCALE_MAX) rpm = RPM_SCALE_MAX;
-  return ARC_START + (ARC_END - ARC_START) * rpm / RPM_SCALE_MAX;
-}
-
 static float speedAngle(float kmh) {
   if (kmh < 0) kmh = 0;
   if (kmh > SPEED_SCALE_MAX) kmh = SPEED_SCALE_MAX;
   return ARC_START + (ARC_END - ARC_START) * kmh / SPEED_SCALE_MAX;
 }
 
+// Карточка: скруглённая подложка и рамка
+void drawPanel(int x, int y, int w, int h, uint16_t fill, uint16_t border) {
+  tft.fillRoundRect(x, y, w, h, 6, fill);
+  tft.drawRoundRect(x, y, w, h, 6, border);
+}
+
+void resetMainCaches() {
+  lastSpeedEnd = -1;
+  lastSpeedCol = 0;
+  lastBattPct = -2;
+  lastBattCol = 0;
+  lastMotorVal = -99999;
+  lastMotorCol = 0;
+  lampState = -1;
+}
+
+void resetStatusCache() {
+  lastStatusMsg[0] = 0;
+  lastStatusCol = 0;
+  lastStatusScreen = -1;
+}
+
 void drawMainStatic() {
   tft.fillScreen(C_BG);
 
-  // ---- спидометр: обод, риски, подписи ----
-  tft.drawArc(SG_CX, SG_CY, SG_R, SG_R - 2, ARC_START, ARC_END, C_FRAME, C_BG, false);
+  // ---- верхняя строка: бейдж статуса и название ----
+  drawPanel(STATUS_X_MAIN, STATUS_Y, STATUS_W_MAIN, STATUS_H, C_PANEL, C_FRAME);
+  tft.setTextDatum(TR_DATUM);
+  tft.setTextColor(C_MAGENTA, C_BG);
+  tft.drawString("EBIKE//OS", 316, 6, 2);
+
+  // ---- карточка скорости ----
+  drawPanel(HERO_X, HERO_Y, HERO_W, HERO_H, C_PANEL, C_FRAME);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(C_ACCENT, C_PANEL);
+  tft.drawString("SPEED", HERO_X + 10, HERO_Y + 7, 1);
+  tft.setTextDatum(TR_DATUM);
+  tft.setTextColor(C_LABEL, C_PANEL);
+  char maxbuf[12];
+  snprintf(maxbuf, sizeof(maxbuf), "MAX %d", SPEED_SCALE_MAX);
+  tft.drawString(maxbuf, HERO_X + HERO_W - 8, HERO_Y + 7, 1);
+
+  // трек дуги и риски шкалы
+  tft.drawArc(SG_CX, SG_CY, SG_R, SG_R - 6, ARC_START, ARC_END, C_FRAME, C_PANEL, false);
   for (int v = 0; v <= SPEED_SCALE_MAX; v += 5) {
     float a = speedAngle(v);
     bool major = (v % 10 == 0);
     int x1, y1, x2, y2;
-    polar(SG_CX, SG_CY, SG_R - 2, a, x1, y1);
-    polar(SG_CX, SG_CY, major ? SG_R - 10 : SG_R - 6, a, x2, y2);   // риски r 86..94 / 90..94
-    uint16_t c = major ? C_TEXT : C_LABEL;
-    tft.drawLine(x1, y1, x2, y2, c);
-    if (major) {                                   // риска потолще
-      tft.drawLine(x1 + 1, y1, x2 + 1, y2, c);
-      int lx, ly;
-      polar(SG_CX, SG_CY, 54, a, lx, ly);                         // подписи r 46..62
-      char lb[4];
-      snprintf(lb, sizeof(lb), "%d", v);
-      tft.setTextDatum(MC_DATUM);
-      tft.setTextColor(C_LABEL, C_BG);
-      tft.drawString(lb, lx, ly, 2);
-    }
+    polar(SG_CX, SG_CY, SG_R - 9, a, x1, y1);
+    polar(SG_CX, SG_CY, major ? SG_R - 19 : SG_R - 15, a, x2, y2);
+    tft.drawLine(x1, y1, x2, y2, major ? C_LABEL : C_FRAME);
   }
   tft.setTextDatum(TC_DATUM);
-  tft.setTextColor(C_LABEL, C_BG);
+  tft.setTextColor(C_LABEL, C_PANEL);
   tft.drawString("km/h", SG_CX, SG_CY + 22, 2);
 
-  // ---- тахометр: риски оборотов ----
-  for (int v = 0; v <= RPM_SCALE_MAX; v += 50) {
-    float a = rpmAngle(v);
-    bool major = (v % 100 == 0);
-    int x1, y1, x2, y2;
-    polar(TG_CX, TG_CY, TG_R, a, x1, y1);
-    polar(TG_CX, TG_CY, major ? TG_R - 7 : TG_R - 4, a, x2, y2);    // r 43..50 / 46..50
-    tft.drawLine(x1, y1, x2, y2, major ? C_TEXT : C_LABEL);
+  // ---- карточка батареи ----
+  drawPanel(RIGHT_X, BATT_Y, RIGHT_W, BATT_H, C_PANEL, C_FRAME);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(C_ACCENT, C_PANEL);
+  tft.drawString("BATTERY", RIGHT_X + 8, BATT_Y + 5, 1);
+
+  // ---- карточка мотора ----
+  drawPanel(RIGHT_X, MOTOR_Y, RIGHT_W, MOTOR_H, C_PANEL, C_FRAME);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(C_MAGENTA, C_PANEL);
+  tft.drawString("MOTOR", RIGHT_X + 8, MOTOR_Y + 5, 1);
+  tft.setTextColor(C_LABEL, C_PANEL);
+  tft.drawString("rpm", RIGHT_X + 8, MOTOR_Y + 43, 1);
+
+  // ---- нижние карточки ODO | TRIP | TIME | AIR ----
+  for (uint8_t i = 0; i < 4; i++) {
+    drawPanel(CARD_X[i], STRIP_Y, CARD_W[i], STRIP_H, C_PANEL, C_FRAME);
+    tft.fillRect(CARD_X[i] + 8, STRIP_Y + 2, 18, 2, CARD_COL[i]);
+    tft.setTextDatum(TC_DATUM);
+    tft.setTextColor(CARD_COL[i], C_PANEL);
+    tft.drawString(CARD_LABEL[i], CARD_X[i] + CARD_W[i] / 2, STRIP_Y + 8, 1);
   }
-  tft.setTextDatum(TC_DATUM);
-  tft.setTextColor(C_LABEL, C_BG);
-  tft.drawString("rpm", TG_CX, TG_CY + 7, 1);                        // y +7..+15
 
-  // ---- батарейка: корпус и «плюсик» ----
-  tft.drawRoundRect(BAT_X, BAT_Y, BAT_W, BAT_H, 3, C_TEXT);
-  tft.fillRect(BAT_X + BAT_W, BAT_Y + 7, 3, BAT_H - 14, C_TEXT);
-
-  // ---- нижняя полоса: линия и подписи (шрифт 1, 8 px) ----
-  tft.drawFastHLine(0, STRIP_Y - 2, 320, C_FRAME);
-  tft.drawFastVLine(76,  STRIP_Y, 38, C_FRAME);
-  tft.drawFastVLine(152, STRIP_Y, 38, C_FRAME);
-  tft.drawFastVLine(244, STRIP_Y, 38, C_FRAME);
-  tft.setTextDatum(TC_DATUM);
-  tft.setTextColor(C_LABEL, C_BG);
-  tft.drawString("ODO, km",  38,  STRIP_Y + 1, 1);
-  tft.drawString("TRIP, km", 114, STRIP_Y + 1, 1);
-  tft.drawString("TIME",     198, STRIP_Y + 1, 1);
-  tft.drawString("AIR, C",   282, STRIP_Y + 1, 1);
-
-  lastNeedleA = -1;
-  lastTachoA = -1;
-  lastBattPct = -2;
-  lastPowerEnd = -1;
-  lampState = -1;
+  resetMainCaches();
+  resetStatusCache();
 }
 
-// Клин-стрелка тахометра: остриё r=33, основание r=42 (±7°)
-void drawTachoNeedle(float a) {
-  if (lastTachoA >= 0 && fabsf(a - lastTachoA) < 0.7f) return;
-  if (lastTachoA >= 0)
-    tft.fillTriangle(tachoX[0], tachoY[0], tachoX[1], tachoY[1], tachoX[2], tachoY[2], C_BG);
-  polar(TG_CX, TG_CY, 33, a,     tachoX[0], tachoY[0]);
-  polar(TG_CX, TG_CY, 42, a - 7, tachoX[1], tachoY[1]);
-  polar(TG_CX, TG_CY, 42, a + 7, tachoX[2], tachoY[2]);
-  tft.fillTriangle(tachoX[0], tachoY[0], tachoX[1], tachoY[1], tachoX[2], tachoY[2], C_ACCENT);
-  lastTachoA = a;
+// Неоновая дуга прогресса скорости: тёмный трек + свечение + яркая активная часть
+void drawSpeedArc(bool ok, float kmh) {
+  int end = ok ? (int)lroundf(speedAngle(kmh)) : ARC_START;
+  uint16_t col = C_ACCENT;
+  if (!ok) col = C_DIM;
+  else if (kmh >= SPEED_SCALE_MAX * 0.8f) col = C_MAGENTA;
+  if (end == lastSpeedEnd && col == lastSpeedCol) return;
+
+  tft.drawArc(SG_CX, SG_CY, SG_R, SG_R - 6, ARC_START, ARC_END, C_FRAME, C_PANEL, false);
+  if (end > ARC_START) {
+    tft.drawArc(SG_CX, SG_CY, SG_R + 3, SG_R + 1, ARC_START, end,
+                col == C_MAGENTA ? C_MAG_DIM : C_CYAN_DIM, C_PANEL, false);
+    tft.drawArc(SG_CX, SG_CY, SG_R, SG_R - 6, ARC_START, end, col, C_PANEL, false);
+  }
+  lastSpeedEnd = end;
+  lastSpeedCol = col;
 }
 
-// Батарейка как в телефоне: заливка по уровню, цифры внутри.
-// Перерисовывается целиком, только когда сменился % или цвет.
-void drawBatteryIcon(bool ok, int pct) {
+// Батарея: процент крупно, неоновая полоса заряда, лампа резерва
+void drawBatteryCard(bool ok, int pct) {
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
   uint16_t col = ok ? battColor(pct) : C_DIM;
-  if (pct == lastBattPct && col == lastBattCol) return;
-  const int ix = BAT_X + 2, iy = BAT_Y + 2, iw = BAT_W - 4, ih = BAT_H - 4;   // внутренность корпуса
-  int fw = ok ? iw * pct / 100 : 0;
-  tft.fillRect(ix, iy, iw, ih, C_BG);
-  if (fw > 0) tft.fillRect(ix, iy, fw, ih, col);
   char buf[8];
   if (ok) snprintf(buf, sizeof(buf), "%d%%", pct); else strcpy(buf, "--%");
-  // цифры поверх заливки без фона; если центр батарейки залит — тёмные цифры, иначе светлые
-  bool centerFilled = fw > iw / 2;
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(centerFilled ? C_BG : C_TEXT);
-  tft.drawString(buf, BAT_X + BAT_W / 2, BAT_Y + BAT_H / 2 + 1, 2);
+  drawField(buf, RIGHT_X + RIGHT_W - 8, BATT_Y + 15, 4, TR_DATUM,
+            ok ? C_TEXT : C_DIM, 58, C_PANEL);
+  if (pct == lastBattPct && col == lastBattCol) return;
+
+  const int bx = RIGHT_X + 8, by = BATT_Y + 51, bw = RIGHT_W - 16, bh = 8;
+  const int bw2 = bw - 4, bh2 = bh - 4;
+  int fw = ok ? bw2 * pct / 100 : 0;
+  tft.fillRoundRect(bx, by, bw, bh, 4, C_PANEL_HI);
+  if (fw > 0) {
+    if (fw < 3) fw = 3;
+    tft.fillRoundRect(bx + 2, by + 2, fw, bh2, 2, col);
+  }
+  tft.drawRoundRect(bx, by, bw, bh, 4, C_FRAME);
   lastBattPct = pct;
   lastBattCol = col;
 }
 
-// «Лампочка резерва» как на приборке Жигулей: погашенная — тёмно-красная, горящая — красная с бликом.
+// «Лампочка резерва»: погашенная — тёмно-красная, горящая — красная с бликом
 void drawLamp(bool on) {
   if ((int)on == lampState) return;
+  tft.fillCircle(LAMP_X, LAMP_Y, LAMP_R + 2, on ? 0x6000 : C_PANEL);
   tft.fillCircle(LAMP_X, LAMP_Y, LAMP_R, on ? C_BAD : 0x3000);
-  tft.drawCircle(LAMP_X, LAMP_Y, LAMP_R, on ? 0xFC10 : C_FRAME);
-  if (on) tft.fillCircle(LAMP_X - 3, LAMP_Y - 3, 2, 0xFDF7);   // блик
+  tft.drawCircle(LAMP_X, LAMP_Y, LAMP_R, on ? C_ORANGE : C_FRAME);
+  if (on) tft.fillCircle(LAMP_X - 1, LAMP_Y - 1, 1, 0xFDF7);
   lampState = on;
 }
 
@@ -410,83 +427,85 @@ void lampPoll(uint32_t now) {
   drawLamp(low && ((now / 500) % 2 == 0));
 }
 
-// Клин-стрелка у края шкалы: остриё на r=66, основание на r=84 (±5°)
-void drawNeedle(float a) {
-  if (lastNeedleA >= 0 && fabsf(a - lastNeedleA) < 0.5f) return;   // не сдвинулась
-  if (lastNeedleA >= 0)
-    tft.fillTriangle(needleX[0], needleY[0], needleX[1], needleY[1], needleX[2], needleY[2], C_BG);
-  polar(SG_CX, SG_CY, 66, a,     needleX[0], needleY[0]);
-  polar(SG_CX, SG_CY, 84, a - 5, needleX[1], needleY[1]);
-  polar(SG_CX, SG_CY, 84, a + 5, needleX[2], needleY[2]);
-  tft.fillTriangle(needleX[0], needleY[0], needleX[1], needleY[1], needleX[2], needleY[2], C_ACCENT);
-  lastNeedleA = a;
+// Мотор: обороты, мощность и двунаправленная полоса (оранжевая — тяга, зелёная — рекуперация)
+void drawMotorCard(bool ok, int rpm, int p) {
+  char buf[16];
+  if (ok) snprintf(buf, sizeof(buf), "%d", rpm); else strcpy(buf, "-");
+  drawField(buf, RIGHT_X + 8, MOTOR_Y + 14, 4, TL_DATUM,
+            ok ? C_TEXT : C_DIM, 52, C_PANEL);
+
+  if (ok) snprintf(buf, sizeof(buf), "%dW", p); else strcpy(buf, "-W");
+  uint16_t pcol = p < 0 ? C_GOOD : (p > 0 ? C_ORANGE : C_LABEL);
+  drawField(buf, RIGHT_X + RIGHT_W - 8, MOTOR_Y + 19, 2, TR_DATUM,
+            ok ? (p < 0 ? C_GOOD : C_TEXT) : C_DIM, 52, C_PANEL);
+
+  long ap = labs((long)p);
+  if (ap > POWER_SCALE_W) ap = POWER_SCALE_W;
+  int seg = ok ? (int)((long)((RIGHT_W - 16) / 2) * ap / POWER_SCALE_W) : 0;
+  int key = ok ? (p < 0 ? -seg - 1 : seg) : -1000;
+  uint16_t bcol = ok ? pcol : C_DIM;
+  if (key == lastMotorVal && bcol == lastMotorCol) return;
+
+  const int bx = RIGHT_X + 8, by = MOTOR_Y + 54, bw = RIGHT_W - 16, bh = 8;
+  const int cx = bx + bw / 2;
+  tft.fillRoundRect(bx, by, bw, bh, 4, C_PANEL_HI);
+  tft.fillRect(cx, by - 1, 1, bh + 2, C_FRAME);
+  if (seg > 0) {
+    if (p < 0) tft.fillRect(cx - seg, by + 2, seg, bh - 4, bcol);
+    else       tft.fillRect(cx + 1, by + 2, seg, bh - 4, bcol);
+  }
+  lastMotorVal = key;
+  lastMotorCol = bcol;
 }
 
 void drawMainValues() {
   char buf[16];
   bool ok = vescOk();
-
-  // ---- скорость: стрелка и цифры ----
   float kmh = ok ? tel.speed10 / 10.0f : 0;
-  drawNeedle(speedAngle(kmh));
+
+  // ---- скорость: неоновая дуга и цифры ----
+  drawSpeedArc(ok, kmh);
   int speed = (int)lroundf(kmh);
   if (speed > 99) speed = 99;
   snprintf(buf, sizeof(buf), "%d", speed);
-  drawField(buf, SG_CX, SG_CY - 30, 7, TC_DATUM, ok ? C_TEXT : C_DIM, 80);   // x ±40, y -30..+18
+  drawField(buf, SG_CX, SG_CY - 32, 7, TC_DATUM, ok ? C_TEXT : C_DIM, 84, C_PANEL);
 
-  // ---- батарейка ----
-  drawBatteryIcon(ok, ok ? tel.battPct : 0);
+  // ---- батарея и мотор ----
+  drawBatteryCard(ok, ok ? tel.battPct : 0);
+  drawMotorCard(ok, ok ? tel.wheelRpm : 0, ok ? tel.powerW : 0);
 
-  // ---- тахометр: стрелка оборотов и обороты цифрами в центре ----
-  int rpm = ok ? tel.wheelRpm : 0;
-  drawTachoNeedle(rpmAngle(rpm));
-  snprintf(buf, sizeof(buf), "%d", rpm);
-  drawField(buf, TG_CX, TG_CY - 12, 2, TC_DATUM, ok ? C_TEXT : C_DIM, 36);   // y -12..+4
-
-  // ---- тахометр: дуга мощности (r 24..31), перерисовка только при изменении ----
-  int p = ok ? tel.powerW : 0;
-  long ap = labs(p);
-  if (ap > POWER_SCALE_W) ap = POWER_SCALE_W;
-  int pend = ARC_START + (int)((ARC_END - ARC_START) * ap / POWER_SCALE_W);
-  uint16_t pcol = p >= 0 ? C_WARN : C_GOOD;            // оранжевая — тяга, зелёная — рекуперация
-  if (abs(pend - lastPowerEnd) >= 2 || pcol != lastPowerCol) {
-    if (pend > ARC_START)
-      tft.drawArc(TG_CX, TG_CY, 31, 24, ARC_START, pend, pcol, C_BG, false);
-    if (pend < ARC_END)
-      tft.drawArc(TG_CX, TG_CY, 31, 24, pend, ARC_END, C_FRAME, C_BG, false);
-    lastPowerEnd = pend;
-    lastPowerCol = pcol;
-  }
-
-  // ---- мощность цифрами под кругом ----
-  if (ok) snprintf(buf, sizeof(buf), "%dW", p); else strcpy(buf, "-W");
-  drawField(buf, TG_CX, TG_CY + 42, 4, TC_DATUM, ok ? (p < 0 ? C_GOOD : C_TEXT) : C_DIM, 88);   // y 136..162
-
-  // ---- нижняя полоса: значения шрифтом 4 (y 212..238), ячейка каждого — внутри своей колонки.
-  //      Точность подобрана так, чтобы число влезало: цифра шрифта 4 = 14 px.
+  // ---- нижние карточки ----
   uint16_t sc = haveTel ? C_TEXT : C_DIM;
   float odo = tel.odoM / 1000.0f, trip = tel.tripM / 1000.0f;
+
   if (!haveTel)          strcpy(buf, "-");
-  else if (odo < 1000)   snprintf(buf, sizeof(buf), "%.1f", odo);        // 999.9  (63 px)
-  else                   snprintf(buf, sizeof(buf), "%.0f", odo);        // 12345  (70 px)
-  drawField(buf, 38, STRIP_Y + 10, 4, TC_DATUM, sc, 72);
+  else if (odo < 1000)   snprintf(buf, sizeof(buf), "%.1f", odo);
+  else                   snprintf(buf, sizeof(buf), "%.0f", odo);
+  drawField(buf, CARD_X[0] + CARD_W[0] / 2, STRIP_Y + 27, 4, TC_DATUM,
+            sc, CARD_W[0] - 4, C_PANEL);
+
   if (!haveTel)          strcpy(buf, "-");
-  else if (trip < 100)   snprintf(buf, sizeof(buf), "%.2f", trip);       // 99.99  (63 px)
-  else                   snprintf(buf, sizeof(buf), "%.1f", trip);       // 123.4
-  drawField(buf, 114, STRIP_Y + 10, 4, TC_DATUM, sc, 72);
+  else if (trip < 100)   snprintf(buf, sizeof(buf), "%.2f", trip);
+  else                   snprintf(buf, sizeof(buf), "%.1f", trip);
+  drawField(buf, CARD_X[1] + CARD_W[1] / 2, STRIP_Y + 27, 4, TC_DATUM,
+            sc, CARD_W[1] - 4, C_PANEL);
+
   if (!haveTel)          strcpy(buf, "-");
   else {
     uint32_t tripSec = tel.tripSec;                    // время поездки считает задний блок
-    snprintf(buf, sizeof(buf), "%u:%02u:%02u", (unsigned)(tripSec / 3600), (unsigned)(tripSec / 60 % 60), (unsigned)(tripSec % 60));
+    snprintf(buf, sizeof(buf), "%u:%02u:%02u", (unsigned)(tripSec / 3600),
+             (unsigned)(tripSec / 60 % 60), (unsigned)(tripSec % 60));
   }
-  drawField(buf, 198, STRIP_Y + 10, 4, TC_DATUM, sc, 88);             // 1:23:45 (84 px)
+  drawField(buf, CARD_X[2] + CARD_W[2] / 2, STRIP_Y + 27, 4, TC_DATUM,
+            sc, CARD_W[2] - 4, C_PANEL);
+
   bool dhtOk = haveTel && (tel.flags & TF_DHT_OK);
   if (dhtOk) snprintf(buf, sizeof(buf), "%.1f", tel.tAir10 / 10.0f); else strcpy(buf, "-");
-  drawField(buf, 282, STRIP_Y + 10, 4, TC_DATUM, dhtOk ? C_TEXT : C_DIM, 72);   // -12.3 (58 px)
+  drawField(buf, CARD_X[3] + CARD_W[3] / 2, STRIP_Y + 27, 4, TC_DATUM,
+            dhtOk ? C_TEXT : C_DIM, CARD_W[3] - 4, C_PANEL);
 }
 
-// Строка состояния. На главном экране — в разрыве шкалы спидометра (ячейка x 60..170, y 171..187),
-// на экране «Подробно» — справа от заголовка (ячейка x 134..314).
+// Бейдж статуса: на главном экране слева вверху, на «Подробно» — справа вверху
 void drawStatusLine() {
   const char *msg;
   uint16_t col;
@@ -499,41 +518,76 @@ void drawStatusLine() {
   else if (tel.flags & TF_BRAKE)               { msg = "BRAKE";                col = C_BAD; }
   else                                         { msg = "READY";                col = C_GOOD; }
 
-  if (screen == SCR_MAIN) drawField(msg, SG_CX, SG_CY + 74, 2, TC_DATUM, col, 110);
-  else                    drawField(msg, 314, 6, 2, TR_DATUM, col, 180);
+  int sx = (screen == SCR_MAIN) ? STATUS_X_MAIN : STATUS_X_DETAIL;
+  int sw = (screen == SCR_MAIN) ? STATUS_W_MAIN : STATUS_W_DETAIL;
+  if ((int)screen == lastStatusScreen && col == lastStatusCol &&
+      strncmp(msg, lastStatusMsg, sizeof(lastStatusMsg)) == 0) return;
+
+  strncpy(lastStatusMsg, msg, sizeof(lastStatusMsg) - 1);
+  lastStatusMsg[sizeof(lastStatusMsg) - 1] = 0;
+  lastStatusCol = col;
+  lastStatusScreen = screen;
+
+  tft.drawRoundRect(sx, STATUS_Y, sw, STATUS_H, 6, col);
+  tft.fillCircle(sx + 12, STATUS_Y + STATUS_H / 2, 4, col);
+  drawField(msg, sx + 22, STATUS_Y + STATUS_H / 2, 2, ML_DATUM,
+            col, sw - 30, C_PANEL);
+}
+
+// Всплывающая неоновая плашка поверх экрана (например, TRIP RESET)
+void drawToastOverlay() {
+  if (!toastUntil || millis() >= toastUntil) return;
+  const int tw = 196, th = 38;
+  const int tx = (320 - tw) / 2, ty = 100;
+  tft.fillRoundRect(tx, ty, tw, th, 10, C_PANEL_HI);
+  tft.drawRoundRect(tx - 1, ty - 1, tw + 2, th + 2, 11, C_MAG_DIM);
+  tft.drawRoundRect(tx, ty, tw, th, 10, C_ACCENT);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(C_TEXT, C_PANEL_HI);
+  tft.drawString(toastText, 160, ty + th / 2, 4);
 }
 
 // =====================================================================================
-//  ЭКРАН «ПОДРОБНО» — 320x240, две колонки по 160 px, 7 строк по 29 px
+//  ЭКРАН «ПОДРОБНО» — 320x240, сетка 2x7 карточек в неоновом стиле
 //
-//   строка i:  подпись (шрифт 2) x+6 .. ~x+76, y+4 .. y+20
-//              значение (шрифт 4) ячейка x+84 .. x+154, y-4 .. y+22
-//              разделитель y+24
+//  карточка: подложка с рамкой, цветная полоса категории слева,
+//            подпись мелким шрифтом слева, значение крупным шрифтом справа
 // =====================================================================================
 const char *DETAIL_LABELS[] = {
   "Speed km/h", "Batt V",  "Batt %",   "Batt A",   "Motor A",  "Power W", "Duty %",
   "Ctrl C",     "Air C",   "Humid %",  "Used Wh",  "Regen Wh", "Used Ah",  "Radio p/s",
 };
+const uint16_t DETAIL_COLORS[] = {
+  C_ACCENT,  C_MAGENTA, C_MAGENTA, C_ORANGE,  C_VIOLET, C_ORANGE,  C_ACCENT,
+  C_GOOD,    C_GOOD,    C_ACCENT,  C_VIOLET,  C_GOOD,   C_MAGENTA, C_ACCENT,
+};
 const uint8_t DETAIL_ROWS = sizeof(DETAIL_LABELS) / sizeof(DETAIL_LABELS[0]);
 const uint8_t DETAIL_PER_COL = 7;
-const int DETAIL_Y0 = 34, DETAIL_STEP = 29;
+const int DETAIL_Y0 = 32, DETAIL_STEP = 29;
+const int DETAIL_CARD_W = 154, DETAIL_CARD_H = 28;
 
-int detailX(uint8_t i) { return (i / DETAIL_PER_COL) * 160; }
+int detailX(uint8_t i) { return 4 + (i / DETAIL_PER_COL) * 158; }
 int detailY(uint8_t i) { return DETAIL_Y0 + (i % DETAIL_PER_COL) * DETAIL_STEP; }
 
 void drawDetailStatic() {
   tft.fillScreen(C_BG);
   tft.setTextDatum(TL_DATUM);
   tft.setTextColor(C_ACCENT, C_BG);
-  tft.drawString("DETAILS", 6, 6, 2);
-  tft.drawFastHLine(0, 26, 320, C_FRAME);
-  tft.drawFastVLine(159, 30, 204, C_FRAME);   // разделитель колонок
+  tft.drawString("TELEMETRY", 8, 6, 2);
+  tft.fillRect(8, 26, 48, 2, C_ACCENT);
+  tft.fillRect(56, 26, 48, 2, C_VIOLET);
+  tft.fillRect(104, 26, 48, 2, C_MAGENTA);
+  drawPanel(STATUS_X_DETAIL, STATUS_Y, STATUS_W_DETAIL, STATUS_H, C_PANEL, C_FRAME);
+
   for (uint8_t i = 0; i < DETAIL_ROWS; i++) {
     int x = detailX(i), y = detailY(i);
-    tft.setTextColor(C_LABEL, C_BG);
-    tft.drawString(DETAIL_LABELS[i], x + 6, y + 4, 2);
-    tft.drawFastHLine(x + 6, y + 24, 148, C_FRAME);
+    drawPanel(x, y, DETAIL_CARD_W, DETAIL_CARD_H, C_PANEL, C_FRAME);
+    tft.fillRect(x + 1, y + 5, 3, DETAIL_CARD_H - 10, DETAIL_COLORS[i]);
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextColor(C_LABEL, C_PANEL);
+    tft.drawString(DETAIL_LABELS[i], x + 10, y + 8, 1);
   }
+  resetStatusCache();
 }
 
 void drawDetailValues() {
@@ -560,7 +614,11 @@ void drawDetailValues() {
       case 13: snprintf(buf, sizeof(buf), "%u", pktPerSec); valid = true; break;
     }
     if (!valid) strcpy(buf, "-");
-    drawField(buf, detailX(i) + 154, detailY(i) - 4, 4, TR_DATUM, valid ? C_TEXT : C_DIM, 70);
+    uint16_t vc = valid ? C_TEXT : C_DIM;
+    if (valid && i == 2) vc = battColor(tel.battPct);
+    if (valid && i == 5 && tel.powerW < 0) vc = C_GOOD;
+    drawField(buf, detailX(i) + DETAIL_CARD_W - 6, detailY(i), 4, TR_DATUM,
+              vc, 76, C_PANEL);
   }
 }
 
@@ -572,9 +630,6 @@ void redraw() {
     if (screen == SCR_MAIN) drawMainStatic(); else drawDetailStatic();
     needFullRedraw = false;
     fieldCacheClear();          // экран очищен — все поля рисуем заново
-    lastBattFillW = -1;
-    lastPbarW = 0;
-    lastPbarCol = 0xFFFF;
     needValues = true;
   }
   if (!needValues) return;
@@ -586,6 +641,7 @@ void redraw() {
     drawDetailValues();
   }
   drawStatusLine();
+  drawToastOverlay();
 }
 
 // =====================================================================================
@@ -710,16 +766,26 @@ void setup() {
 
   hc12.begin(HC12_BAUD);
 
-  // заставка
+  // заставка в неоновом стиле
   tft.fillScreen(C_BG);
+  tft.drawRoundRect(18, 28, 284, 184, 12, C_MAG_DIM);
+  tft.drawRoundRect(21, 31, 278, 178, 10, C_CYAN_DIM);
+  tft.fillRect(40, 52, 36, 2, C_ACCENT);
+  tft.fillRect(80, 52, 36, 2, C_VIOLET);
+  tft.fillRect(120, 52, 36, 2, C_MAGENTA);
+  tft.fillRect(244, 52, 36, 2, C_MAGENTA);
+  tft.fillCircle(160, 52, 3, C_ACCENT);
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(C_ACCENT, C_BG);
-  tft.drawString("CAMRY 3.5", 160, 100, 4);
+  tft.drawString("EBIKE//OS", 160, 94, 4);
+  tft.setTextColor(C_MAGENTA, C_BG);
+  tft.drawString("NEON DASHBOARD", 160, 126, 2);
   tft.setTextColor(C_LABEL, C_BG);
-  tft.drawString("waiting for rear unit...", 160, 135, 2);
+  tft.drawString("waiting for rear unit...", 160, 158, 2);
   char ver[32];
   snprintf(ver, sizeof(ver), "v%s  build %d", FW_VERSION, FW_BUILD);
-  tft.drawString(ver, 160, 215, 2);
+  tft.setTextColor(C_LABEL, C_BG);
+  tft.drawString(ver, 160, 214, 2);
   delay(800);
 
   rateWindowMs = millis();
@@ -749,10 +815,10 @@ void loop() {
     needValues = true;          // раз в секунду: часы на главном, радио на «Подробно»
   }
 
-  // погасить всплывающее сообщение
+  // погасить всплывающее сообщение и перерисовать экран под ним
   if (toastUntil && now >= toastUntil) {
     toastUntil = 0;
-    needValues = true;
+    needFullRedraw = true;
   }
 
   redraw();
