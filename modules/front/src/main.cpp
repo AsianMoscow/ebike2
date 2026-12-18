@@ -53,8 +53,11 @@
 #ifndef LONG_PRESS_MS
 #define LONG_PRESS_MS 2000
 #endif
+#ifndef LINK_WARN_MS
+#define LINK_WARN_MS 3000
+#endif
 #ifndef LINK_TIMEOUT_MS
-#define LINK_TIMEOUT_MS 3000
+#define LINK_TIMEOUT_MS 10000
 #endif
 #ifndef POWER_SCALE_W
 #define POWER_SCALE_W 2000
@@ -90,7 +93,8 @@ FrameParser parser;                              // разбор радиока�
 Telemetry tel;                 // последний корректный пакет
 bool      haveTel = false;     // был ли хоть один пакет
 uint32_t  lastPacketMs = 0;    // когда пришёл последний пакет
-bool      linkOk = false;      // связь с задним блоком
+bool      linkOk = false;      // связь с задним блоком (есть пакеты не дольше LINK_TIMEOUT_MS)
+bool      linkWarn = false;    // предупреждение: пакетов нет дольше LINK_WARN_MS
 
 // Когда последний раз VESC резал мощность / упирался в лимит (для цвета плитки BAT A)
 uint32_t  lastCutoffMs = 0, lastLimitMs = 0;
@@ -513,6 +517,7 @@ void drawStatusLine() {
 
   if (now < toastUntil)                        { msg = toastText;              col = C_ACCENT; }
   else if (!linkOk)                            { msg = "NO LINK";              col = C_BAD; }
+  else if (linkWarn)                           { msg = "LINK?";                col = C_WARN; }
   else if (!(tel.flags & TF_VESC_OK))          { msg = "NO VESC";              col = C_BAD; }
   else if (tel.fault)                          { msg = faultName(tel.fault);   col = C_BAD; }
   else if (tel.flags & TF_BRAKE)               { msg = "BRAKE";                col = C_BAD; }
@@ -661,6 +666,7 @@ void onTelemetry(const Telemetry &t) {
   haveTel = true;
   lastPacketMs = millis();
   linkOk = true;
+  linkWarn = false;
 
   // база для Вт·ч/км; если VESC перезагрузился (Вт·ч упали) — берём базу заново
   if (t.flags & TF_VESC_OK) {
@@ -801,10 +807,19 @@ void loop() {
   ledPoll(now);
   lampPoll(now);
 
-  // потеря связи
-  if (linkOk && now - lastPacketMs > LINK_TIMEOUT_MS) {
-    linkOk = false;
-    needValues = true;
+  // потеря связи: сначала предупреждение LINK?, затем NO LINK
+  if (linkOk) {
+    uint32_t silence = now - lastPacketMs;
+    bool warn = silence > LINK_WARN_MS;
+    if (warn != linkWarn) {
+      linkWarn = warn;
+      needValues = true;
+    }
+    if (silence > LINK_TIMEOUT_MS) {
+      linkOk = false;
+      linkWarn = false;
+      needValues = true;
+    }
   }
 
   // пакетов в секунду
